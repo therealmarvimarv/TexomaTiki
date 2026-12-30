@@ -7,7 +7,7 @@
 
 ## Brand personality & voice
 
-- Not yet established; user values thorough, evidence-based analysis and explicit approval before any change.
+- Not yet established; user values rigorous, evidence-based analysis and explicit approval before any change (especially on production).
 
 ## Visual design & UX direction
 
@@ -16,20 +16,21 @@
 
 ## Decisions, constraints & rationale
 
-- Supabase backend: Postgres with `cron.job` scheduler (15-min tick), Edge Functions, `pg_net`, migrations in SQL files.
-- Email automations per property (trigger type, day offset, send time); tracking in `email_automation_sends` (unique on automation+booking, upsert conflict handling); notifications also logged in `notification_logs`. Immediate-send path is separate from the scheduled runner.
-- **Scheduler auth fix (completed & verified):** `run_automated_emails()` SECURITY DEFINER reads service key from Vault secret `edge_service_role_key` (value never readable; verified behaviorally); EXECUTE restricted to `postgres`; cron jobid 11 (`*/15` cadence). Verified tick: HTTP 200, no dupes, iCal (jobid 10, 552 Airbnb + 54 VRBO dates) and other jobs unaffected. Do not modify.
-- **Timezone issue (investigated, awaiting approval — investigation only):**
-  - `send-automated-emails/index.ts` correctly reads IANA tz from `account_settings.timezone` (live value `America/Chicago`) but converts via hardcoded `TZ_OFFSETS` table pinned to DST (summer) offsets, with silent fallback to −7 (Pacific summer) for unlisted zones → emails fire ~1 hour early during standard time; day rolls over at 23:00 local (theoretical midnight-window hazard only; current earliest send_time is 08:00, so nothing is missed).
-  - Proposed minimal fix: replace offset table with `Intl.DateTimeFormat`-based `localNow()` helper (any IANA zone, auto-DST, handles `hour === "24"` quirk); rewrite `isDue` head + send_time comparison; pass `tzName` instead of `tzOffsetHours`. ~15 lines in one file; eligibility, dedupe, scheduler, Vault, cron, iCal, catch-up logic untouched.
-  - Rollback: single Edge Function redeploy; no DB/schema/credential components.
-  - Safe testing: offline Deno logic tests of `localNow`/`isDue`; built-in per-automation test-send path (`{ test: true }` routes to admin only; caveat: with a real booking it writes one cosmetic `notification_logs` row, no tracking writes); passive post-deploy tick observation. No manual triggers or guest emails.
-- Strict constraints from user (live production): no changes without final approval; read-only for verification; do not modify the scheduler fix, Edge Function, timezone/catch-up logic, reservations, payments, templates, automation settings, iCal, or cron jobs; report unexpected deliveries before proceeding.
-- Known gaps awaiting approval (do not implement unprompted): no catch-up for overdue pre-arrival emails; hardcoded `TZ_OFFSETS` (Chicago −5) ignores DST (fix proposed above).
+- Supabase backend: Postgres with `cron.job` scheduler (15-min tick), Edge Functions, `pg_net`, SQL migrations.
+- Email automations per property (trigger type, day offset, send time); tracking in `email_automation_sends` (unique on automation+booking, upsert); notifications logged in `notification_logs`. Immediate-send path separate from scheduled runner.
+- **Scheduler auth fix (completed & verified):** `run_automated_emails()` SECURITY DEFINER reads service key from Vault secret `edge_service_role_key` (verified behaviorally; value never exposed); EXECUTE restricted to `postgres`; cron jobid 11 (`*/15`), iCal jobid 10 (552 Airbnb + 54 VRBO dates). Do not modify.
+- **Timezone fix — proposal finalized per user requirements, awaiting explicit approval; nothing implemented/deployed:**
+  - Scope: single file `supabase/functions/send-automated-emails/index.ts`, ~4 touch points (replace `TZ_OFFSETS` table; add `localNow` helper using `Intl.DateTimeFormat` with `hourCycle: "h23"`; rewrite `isDue` head + send-time comparison; pass `tzName` at call site).
+  - Required behaviors (user-specified): IANA zone from `account_settings.timezone` with automatic DST; missing value defaults to `America/Los_Angeles`; **invalid zone fails closed** — clear error, run aborted, zero sends (no UTC/fixed-offset fallback). No property-specific hardcoded values; portable across all zones incl. fractional offsets (+5:30, +5:45) and no-DST zones.
+  - Testing (approved approach): pure-logic offline script (Deno/Node, same ICU) exercising the actual proposed code — Chicago CST/CDT, spring-forward/fall-back transitions, midnight rollover & calendar boundaries, before/at/after send_time, 0- and 1-day offsets, fractional zones, missing/invalid tz, target-date independence from runtime tz (Edge Functions run UTC — verified, leave unchanged).
+  - Production eligibility (refreshed, read-only): one relevant booking (check-in Dec 29, check-out Jan 1). Check-Out Reminder (`before_check_out`, offset 1, send_time 18:00) targets Dec 31; buggy code fires ~17:00 Central (1h early), fixed code fires first tick ≥ 18:00 Central. No other sends due.
+  - Rollback: prior source preserved in project file and Supabase deployment history; redeploy is atomic, effective next tick; no DB/credential/cron components; no duplicate-send risk (tracking rows persist).
+- Strict live-production constraints: read-only verification only; no changes, deploys, test emails, or function invocations without explicit approval; do not modify scheduler, Vault, cron, DB, reservations, automation settings, templates, catch-up or dedupe logic, or interfere with iCal.
+- Known gaps awaiting approval (do not implement unprompted): no catch-up for overdue pre-arrival emails; target-date math relies on UTC runtime clock (optional hardening later).
 
 ## Open questions & assumptions
 
-- Multi-tick duplicate prevention and SMTP inbox delivery (spam filtering) previously pending — "sent" means provider accepted; confirm on later ticks.
-- When/why the original cron job lost its Authorization header — no audit trail.
-- Property timezone assumed Central (America/Chicago, confirmed in `account_settings`); booking-creation timestamp discrepancy (5:04 PM user-reported vs 7:04 PM DB) still unexplained.
-- Awaiting user approval to implement the timezone fix; nothing implemented yet.
+- SMTP inbox delivery / spam filtering still unconfirmed — "sent" means provider accepted.
+- Why the original cron job lost its Authorization header — no audit trail.
+- Booking-creation timestamp discrepancy (user-reported 5:04 PM vs DB 7:04 PM) unexplained.
+- Awaiting explicit user approval to implement the finalized timezone fix.
