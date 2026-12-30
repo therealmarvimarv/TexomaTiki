@@ -19,20 +19,17 @@
 - Supabase backend: Postgres with `cron.job` scheduler (15-min tick), Edge Functions, `pg_net`, migrations in SQL files.
 - Email automations per property (trigger type, day offset, send time); tracking in `email_automation_sends` (unique on automation+booking, upsert conflict handling); notifications also logged in `notification_logs`. Immediate-send path is separate from the scheduled runner.
 - Root cause of missed emails: live cron `run_automated_emails` lacked the Authorization header → 401 every run.
-- Approved fix (SQL drafted, NOT yet implemented; awaiting user's final approval):
-  - New `run_automated_emails()` SECURITY DEFINER function reading service key from Vault secret `edge_service_role_key` (secret name verified behaviorally via iCal 200s; value never read).
-  - EXECUTE granted to `postgres` only (both cron jobs run as `postgres`); revoked from PUBLIC/anon/authenticated/service_role.
-  - Project URL must be hardcoded (existing pattern of working `run_ical_import`); `scheduler_config` table no longer exists and `app.supabase_url` setting is unset — no dynamic retrieval mechanism available.
-  - Cron job rescheduled with same `*/15 * * * *` cadence; rollback restores the exact prior unauthenticated command and drops the new function (verified against live config).
-- Concurrency/duplicate-delivery risk assessed: negligible (seconds-long runtime vs 15-min cadence; pg_cron serializes identical job names; tracking-table constraint covers retries). Full fix would need Edge Function advisory locks — prohibited from modifying.
-- Refreshed eligibility: exactly one email will send — Check-In Reminder to Charles T Simpson (approved). Eligibility is date-driven; deferring past check-out (Jan 1) would turn it into a missed email. Check-Out Reminder becomes eligible later on its own schedule (normal, not caused by the fix).
-- Strict constraints from user (live production): no changes without final approval; do not modify Edge Function, timezone logic, catch-up logic, reservations, templates, or automation settings; report any unexpected email deliveries before proceeding.
+- **Fix implemented and verified (Dec 30 2026):**
+  - New `run_automated_emails()` SECURITY DEFINER reads service key from Vault secret `edge_service_role_key` (value never readable; verified behaviorally). EXECUTE granted to `postgres` only; revoked elsewhere. Project URL hardcoded (same pattern as `run_ical_import`). Cron job (now jobid 11, same `*/15 * * * *` cadence).
+  - First tick 01:15 UTC succeeded: HTTP 200, `processed:17, sent:1, skipped:16, failed:0`. Approved Check-In Reminder (Charles T Simpson, booking e4f01969…) sent — exactly one tracking row and one `notification_logs` row (`check_in_day_guest`, status sent).
+  - iCal import (jobid 10, 552 Airbnb + 54 VRBO dates) and other jobs (cleanup-expired-pending-payments, auto-archive-old-bookings, cleanup-old-inquiries) unaffected; all schedules/commands match pre-fix config.
+  - Two pre-fix manual `check_in_day_guest` sends to host address (Dec 29 22:12) confirmed unrelated to the scheduler.
+- Concurrency/duplicate-delivery risk assessed: negligible; unique tracking constraint + upsert prevents re-sends.
+- Strict constraints from user (live production): no changes without final approval; read-only for verification; do not modify Edge Function, timezone/catch-up logic, reservations, templates, automation settings; report unexpected deliveries before proceeding.
 - Known gaps awaiting approval (do not implement unprompted): no catch-up for overdue pre-arrival emails; hardcoded `TZ_OFFSETS` (Chicago -5) ignores DST.
-- iCal sync (`run_ical_import`, jobid 10) and all other cron jobs are untouched by the fix; its EXECUTE grants are broader than necessary but out of scope.
 
 ## Open questions & assumptions
 
-- When/why the live cron job lost its Authorization header (no audit trail; original migration included it).
-- Vault secret's actual value unverified (decryption permission-denied by design); SMTP-level delivery (spam filtering) unverifiable — "sent" means provider accepted.
+- **Pending verification:** multi-tick duplicate prevention (confirm on next ticks that tracking stays at one row, `sent:0`); SMTP inbox delivery (spam filtering) — "sent" means provider accepted; Vault secret value unreadable by design (behaviorally verified only).
+- When/why the original cron job lost its Authorization header — no audit trail.
 - Property timezone assumed Central (America/Chicago); booking-creation timestamp discrepancy (5:04 PM user-reported vs 7:04 PM DB) unexplained.
-- Sub-tick concurrency timing not directly measurable (assessed negligible).
