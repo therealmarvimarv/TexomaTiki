@@ -299,10 +299,9 @@ async function logSend(
 
 // ── Determine if an automation is due for a booking ───────────────────────────
 
-function isDue(automation: Automation, booking: Booking, nowUtc: Date, tzOffsetHours: number): boolean {
-  // Convert now to property-local date
-  const nowLocal = new Date(nowUtc.getTime() + tzOffsetHours * 3600000);
-  const todayLocal = nowLocal.toISOString().split("T")[0];
+function isDue(automation: Automation, booking: Booking, nowUtc: Date, timeZone: string): boolean {
+  // "Now" in property-local time (DST-correct for any IANA zone)
+  const { date: todayLocal, minutes: nowMinutes } = localNow(nowUtc, timeZone);
 
   const checkInDate = booking.check_in.split("T")[0];
   const checkOutDate = booking.check_out.split("T")[0];
@@ -352,12 +351,27 @@ function isDue(automation: Automation, booking: Booking, nowUtc: Date, tzOffsetH
   // Check send_time — if set, must be past that time locally
   if (automation.send_time) {
     const [hh, mm] = automation.send_time.split(":").map(Number);
-    const sendMinutes = hh * 60 + mm;
-    const nowMinutes = nowLocal.getUTCHours() * 60 + nowLocal.getUTCMinutes();
-    return nowMinutes >= sendMinutes;
+    return nowMinutes >= hh * 60 + mm;
   }
-
   return true;
+}
+
+// ── Resolve "now" in a property's IANA timezone ──────────────────────────────
+
+// DST-correct conversion via Intl; hourCycle "h23" keeps midnight at hour 00.
+function localNow(nowUtc: Date, timeZone: string): { date: string; minutes: number } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit",
+    }).formatToParts(nowUtc).map((p) => [p.type, p.value]),
+  );
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+  };
 }
 
 // ── Resolve template ──────────────────────────────────────────────────────────
@@ -420,19 +434,15 @@ async function run(isTest: boolean, testAdminEmail?: string): Promise<{
     if (data) account = data as Record<string, string>;
   } catch { /* ok */ }
 
-  // Property timezone offset (simple lookup, no IANA conversion)
+  // Property timezone: IANA name with automatic DST handling.
+  // Default preserved for missing value; invalid value fails closed (no sends).
   const tzName = account.timezone || "America/Los_Angeles";
-  // Use fixed offset approximation for common US timezones
-  const TZ_OFFSETS: Record<string, number> = {
-    "America/Los_Angeles": -7,  // PDT (summer)
-    "America/Denver": -6,
-    "America/Chicago": -5,
-    "America/New_York": -4,
-    "America/Anchorage": -8,
-    "Pacific/Honolulu": -10,
-    "America/Phoenix": -7,
-  };
-  const tzOffsetHours = TZ_OFFSETS[tzName] ?? -7;
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: tzName });
+  } catch {
+    result.errors.push(`Invalid property timezone "${tzName}" — run aborted, no emails sent`);
+    return result;
+  }
 
   // Load active automations only — disabled automations never send, including in test mode
   const { data: automations, error: autoErr } = await supabase
@@ -483,7 +493,7 @@ async function run(isTest: boolean, testAdminEmail?: string): Promise<{
       }
 
       // Check if due
-      const due = isTest || isDue(automation, booking, nowUtc, tzOffsetHours);
+      const due = isTest || isDue(automation, booking, nowUtc, tzName);
       if (!due) {
         result.skipped++;
         continue;
