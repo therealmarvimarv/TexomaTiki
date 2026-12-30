@@ -66,13 +66,24 @@ function isDue(automation, booking, nowUtc, timeZone) {
       return false;
   }
 
-  if (targetDate !== todayLocal) return false;
+  if (targetDate > todayLocal) return false;
 
-  if (automation.send_time) {
-    const [hh, mm] = automation.send_time.split(":").map(Number);
-    return nowMinutes >= hh * 60 + mm;
+  if (targetDate === todayLocal) {
+    if (automation.send_time) {
+      const [hh, mm] = automation.send_time.split(":").map(Number);
+      return nowMinutes >= hh * 60 + mm;
+    }
+    return true;
   }
-  return true;
+
+  // Target date has passed. Late-booking catch-up applies only to
+  // before-check-in automations (e.g. Pre-Arrival Instructions): if the
+  // booking exists now and the stay has not begun, deliver on the next
+  // natural scheduler run. All other trigger types stay exact-date only.
+  if (automation.trigger_type === "before_check_in" && todayLocal <= checkInDate) {
+    return true;
+  }
+  return false;
 }
 
 // The proposed run() timezone-validation guard (fail-closed)
@@ -175,9 +186,9 @@ check("day_of_check_in (0-day offset), check-in today -> true",
 check("before_check_in offset 1, check-in tomorrow -> true",
   isDue({ trigger_type: "before_check_in", offset_days: 1, send_time: null },
     bk("2026-12-31", "2027-01-03"), UTC("2026-12-30T14:00:00Z"), "America/Chicago"), true);
-check("before_check_in offset 1, check-in today (target passed) -> false",
+check("before_check_in offset 1, check-in today (target passed) -> TRUE under catch-up",
   isDue({ trigger_type: "before_check_in", offset_days: 1, send_time: null },
-    bk("2026-12-30", "2027-01-02"), UTC("2026-12-30T14:00:00Z"), "America/Chicago"), false);
+    bk("2026-12-30", "2027-01-02"), UTC("2026-12-30T14:00:00Z"), "America/Chicago"), true);
 check("Simpson case: before_check_out offset 1, check-out Jan 1, now 18:00 CST -> true",
   isDue({ trigger_type: "before_check_out", offset_days: 1, send_time: "18:00" },
     bk("2026-12-29", "2027-01-01"), UTC("2027-01-01T00:00:00Z"), "America/Chicago"), true);
@@ -187,6 +198,58 @@ check("Simpson case one tick earlier (17:45 CST = 23:45Z Dec 31) -> false",
 check("booking_confirmed always false in scheduled path",
   isDue({ trigger_type: "booking_confirmed", offset_days: 0, send_time: null },
     bk("2026-12-30", "2027-01-02"), UTC("2026-12-30T14:00:00Z"), "America/Chicago"), false);
+
+// ── Late-booking catch-up (before_check_in only) ─────────────────────────────
+
+console.log("\n── late-booking catch-up ──");
+// Chicago CST: local = UTC-6. Simpson-shaped booking: check-in 2026-12-29,
+// Pre-Arrival target 2026-12-28 (offset 1, send_time 09:00).
+const simpson = bk("2026-12-29", "2027-01-01");
+const preArrival = { trigger_type: "before_check_in", offset_days: 1, send_time: "09:00" };
+
+check("catch-up: target Dec 28, now Dec 28 08:59 (before send time) -> false",
+  isDue(preArrival, simpson, UTC("2026-12-28T14:59:00Z"), "America/Chicago"), false);
+check("catch-up: target Dec 28, now Dec 28 09:00 (at send time) -> true",
+  isDue(preArrival, simpson, UTC("2026-12-28T15:00:00Z"), "America/Chicago"), true);
+check("catch-up: target Dec 28, now Dec 28 20:00 (after send time, same date) -> true",
+  isDue(preArrival, simpson, UTC("2026-12-29T02:00:00Z"), "America/Chicago"), true);
+check("catch-up: target Dec 28, now Dec 29 21:43 (target passed, check-in day) -> TRUE (Simpson case)",
+  isDue(preArrival, simpson, UTC("2026-12-30T03:43:00Z"), "America/Chicago"), true);
+check("catch-up: same-day late booking, now check-in day 23:59 -> true",
+  isDue(preArrival, simpson, UTC("2026-12-30T05:59:00Z"), "America/Chicago"), true);
+check("catch-up cutoff: now Dec 30 00:01 (day after check-in) -> false",
+  isDue(preArrival, simpson, UTC("2026-12-30T06:01:00Z"), "America/Chicago"), false);
+check("catch-up cutoff: now Dec 31 (well after check-in) -> false",
+  isDue(preArrival, simpson, UTC("2026-12-31T14:00:00Z"), "America/Chicago"), false);
+check("catch-up: zero-offset before_check_in (target = check-in), now check-in day -> true",
+  isDue({ trigger_type: "before_check_in", offset_days: 0, send_time: null },
+    bk("2026-12-29", "2027-01-01"), UTC("2026-12-29T18:00:00Z"), "America/Chicago"), true);
+check("catch-up: zero-offset before_check_in, day after check-in -> false",
+  isDue({ trigger_type: "before_check_in", offset_days: 0, send_time: null },
+    bk("2026-12-29", "2027-01-01"), UTC("2026-12-30T18:00:00Z"), "America/Chicago"), false);
+check("catch-up does NOT apply to day_of_check_in (target passed) -> false",
+  isDue({ trigger_type: "day_of_check_in", offset_days: 0, send_time: "08:00" },
+    bk("2026-12-29", "2027-01-01"), UTC("2026-12-30T15:00:00Z"), "America/Chicago"), false);
+check("catch-up does NOT apply to before_check_out (target passed) -> false",
+  isDue({ trigger_type: "before_check_out", offset_days: 1, send_time: "18:00" },
+    bk("2026-12-29", "2026-12-30"), UTC("2026-12-31T14:00:00Z"), "America/Chicago"), false);
+check("catch-up does NOT apply to after_check_out (target passed) -> false",
+  isDue({ trigger_type: "after_check_out", offset_days: 1, send_time: null },
+    bk("2026-12-28", "2026-12-29"), UTC("2026-12-31T14:00:00Z"), "America/Chicago"), false);
+check("catch-up respects send_time on target date (Kolkata +5:30, target 09:00, now 08:59 local) -> false",
+  isDue(preArrival, bk("2026-12-31", "2027-01-03"), UTC("2026-12-30T03:29:00Z"), "Asia/Kolkata"), false);
+check("catch-up eligible across zones: Kolkata +5:30, target passed, still on check-in day (17:30 local Dec 29) -> true",
+  isDue(preArrival, simpson, UTC("2026-12-29T12:00:00Z"), "Asia/Kolkata"), true);
+check("catch-up cutoff across zones: Kolkata local Dec 30 09:13 (check-in day passed in local time) -> false",
+  isDue(preArrival, simpson, UTC("2026-12-30T03:43:00Z"), "Asia/Kolkata"), false);
+check("future target unchanged: before_check_in offset 1, check-in tomorrow, now before send time -> false",
+  isDue(preArrival, bk("2026-12-31", "2027-01-03"), UTC("2026-12-30T13:59:00Z"), "America/Chicago"), false);
+check("future target unchanged: before_check_in offset 1, check-in tomorrow, at send time -> true",
+  isDue(preArrival, bk("2026-12-31", "2027-01-03"), UTC("2026-12-30T15:00:00Z"), "America/Chicago"), true);
+check("fall-back DST: catch-up eligible Nov 7 2027 (check-in Nov 8) -> true",
+  isDue(preArrival, bk("2027-11-08", "2027-11-11"), UTC("2027-11-08T03:00:00Z"), "America/Chicago"), true);
+check("far-past booking (target months ago) never resurfaces -> false",
+  isDue(preArrival, bk("2026-06-15", "2026-06-18"), UTC("2026-12-30T14:00:00Z"), "America/Chicago"), false);
 
 // ── Missing / invalid timezone ───────────────────────────────────────────────
 

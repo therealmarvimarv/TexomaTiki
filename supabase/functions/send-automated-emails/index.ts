@@ -346,14 +346,26 @@ function isDue(automation: Automation, booking: Booking, nowUtc: Date, timeZone:
       return false;
   }
 
-  if (targetDate !== todayLocal) return false;
+  // Not yet due
+  if (targetDate > todayLocal) return false;
 
-  // Check send_time — if set, must be past that time locally
-  if (automation.send_time) {
-    const [hh, mm] = automation.send_time.split(":").map(Number);
-    return nowMinutes >= hh * 60 + mm;
+  // Target day: honor the configured send time
+  if (targetDate === todayLocal) {
+    if (automation.send_time) {
+      const [hh, mm] = automation.send_time.split(":").map(Number);
+      return nowMinutes >= hh * 60 + mm;
+    }
+    return true;
   }
-  return true;
+
+  // Target date has passed. Late-booking catch-up applies only to
+  // before-check-in automations (e.g. Pre-Arrival Instructions): if the
+  // booking exists now and the stay has not begun, deliver on the next
+  // natural scheduler run. All other trigger types stay exact-date only.
+  if (automation.trigger_type === "before_check_in" && todayLocal <= checkInDate) {
+    return true;
+  }
+  return false;
 }
 
 // ── Resolve "now" in a property's IANA timezone ──────────────────────────────
