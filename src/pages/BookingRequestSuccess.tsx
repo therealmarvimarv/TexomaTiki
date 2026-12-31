@@ -17,6 +17,7 @@ function formatDate(iso: string | null | undefined) {
   if (!iso) return 'TBD';
   try {
     return new Date(iso).toLocaleDateString('en-US', {
+      timeZone: 'UTC',
       weekday: 'long',
       month: 'long',
       day: 'numeric',

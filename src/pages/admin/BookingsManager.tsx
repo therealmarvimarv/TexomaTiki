@@ -114,6 +114,7 @@ export default function BookingsManager() {
       return '';
     };
     const fmtDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('en-US') : '';
+    const fmtStayDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('en-US', { timeZone: 'UTC' }) : '';
     const headers = [
       'Booking ID','Guest Name','Guest Email','Guest Phone',
       'Check-in','Check-out','Nights','Guests',
@@ -129,8 +130,8 @@ export default function BookingsManager() {
         b.guest_name,
         b.guest_email,
         b.guest_phone ?? '',
-        fmtDate(b.check_in),
-        fmtDate(b.check_out),
+        fmtStayDate(b.check_in),
+        fmtStayDate(b.check_out),
         n,
         b.guests,
         b.status,
@@ -268,13 +269,13 @@ export default function BookingsManager() {
                   <div className="min-w-0">
                     <p className="text-xs uppercase text-gray-500">Check-in</p>
                     <p className="font-semibold text-sm text-gray-900 mt-1">
-                      {new Date(b.check_in).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      {new Date(b.check_in).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
                     </p>
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs uppercase text-gray-500">Check-out</p>
                     <p className="font-semibold text-sm text-gray-900 mt-1">
-                      {new Date(b.check_out).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      {new Date(b.check_out).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
                     </p>
                   </div>
                   <div className="min-w-0">
@@ -326,10 +327,10 @@ export default function BookingsManager() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-semibold text-sm text-gray-900">{new Date(b.check_in).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+                  <p className="font-semibold text-sm text-gray-900">{new Date(b.check_in).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</p>
                 </div>
                 <div className="min-w-0">
-                  <p className="font-semibold text-sm text-gray-900">{new Date(b.check_out).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+                  <p className="font-semibold text-sm text-gray-900">{new Date(b.check_out).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</p>
                 </div>
                 <div className="min-w-0">
                   <p className="font-semibold text-sm text-gray-900">{n}</p>
@@ -438,10 +439,10 @@ export default function BookingsManager() {
                       )}
                     </td>
                     <td className="px-5 py-4 text-gray-700">
-                      {new Date(b.check_in).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      {new Date(b.check_in).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
                     </td>
                     <td className="px-5 py-4 text-gray-700">
-                      {new Date(b.check_out).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      {new Date(b.check_out).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
                     </td>
                     <td className="px-5 py-4 text-gray-700">{n}</td>
                     <td className="px-5 py-4 font-semibold text-gray-900">{totalDisplay}</td>
