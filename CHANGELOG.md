@@ -9,6 +9,195 @@ This project follows semantic versioning:
 
 ---
 
+## [1.0.1] - 2026-12-30
+
+## Texoma Tiki LIVE - Automated Email and Reservation Date Repairs
+
+### Fixed
+
+**Automated Email Scheduler**
+
+- Resolved HTTP 401 authentication failures that prevented scheduled automated emails from being processed.
+- Added `public.run_automated_emails()` as the dedicated scheduled email execution function.
+- Implemented secure Vault-based authentication using the existing `edge_service_role_key` secret.
+- Restricted execution permissions for the scheduler function to `postgres`.
+- Restored automatic email processing every 15 minutes through pg_cron.
+- Preserved existing email templates, automation configurations, notification logs, and duplicate-send prevention.
+
+**Automated Email Timezone Handling**
+
+- Replaced fixed UTC offset calculations with dynamic IANA timezone handling.
+- Automated email scheduling now follows the property's configured timezone, including daylight saving time.
+- Added timezone validation to prevent processing with invalid timezone configurations.
+- Preserved existing automation trigger types, scheduling offsets, and configured sending times.
+
+**Last-Minute Reservation Email Handling**
+
+- Added catch-up logic for eligible `before_check_in` automations when a reservation is confirmed after its scheduled sending date.
+- Eligible pre-arrival emails can now be processed through the check-in date when their original scheduled date has passed.
+- Preserved configured sending times when the scheduled date is the current property-local date.
+- Preserved existing timing behavior for all other automation trigger types.
+- Preserved existing duplicate-send prevention and booking eligibility requirements.
+
+**Reservation Date Display**
+
+- Corrected timezone-dependent check-in and check-out date formatting across guest-facing and administrative booking interfaces.
+- Standardized reservation date displays to preserve the stored calendar dates regardless of the viewer's browser timezone.
+- Corrected reservation date formatting in booking CSV exports.
+- Preserved timezone-aware formatting for actual event and transaction timestamps.
+
+**Guest Booking Calendar**
+
+- Corrected the `formatDate` function in `DateRangePicker.tsx` to construct date strings directly from local calendar date components.
+- Removed the UTC conversion that could shift selected dates one day earlier for guests browsing from timezones ahead of UTC.
+- Preserved the exact calendar dates selected by guests regardless of their browser timezone.
+- Preserved existing blocked-date validation, minimum-stay requirements, availability checks, range highlighting, and pricing behavior.
+- Improved booking date reliability for future international markets.
+
+### Production Data Correction
+
+- Corrected an affected confirmed reservation from December 29, 2026 - January 1, 2027, to December 28-31, 2026, following confirmation of the intended stay by the property owner.
+- Corrected the associated blocked nights to December 28, 29, and 30.
+- Rescheduled the associated cleaning task to December 31.
+- Preserved the original reservation ID, payment records, payment amount, Stripe transaction history, and notification history.
+- Preserved unrelated reservations, canceled and refunded booking records, cleaning records, and external calendar blocks.
+- Applied the correction through a guarded database transaction.
+
+### Reservation Date Investigation
+
+- Conducted a read-only investigation into the original reservation date discrepancy.
+- Reviewed historical booking attempts, Stripe checkout metadata, notification logs, database records, and the booking submission process.
+- Confirmed that the original Stripe checkout metadata contained December 29, 2026, through January 1, 2027.
+- Confirmed that the database stored the dates forwarded during checkout without applying an additional date conversion.
+- Found no application code path capable of reproducing the reported one-day forward shift.
+- Identified the guest's original date selection as the most likely explanation, although the original browser activity and checkout request body were unavailable for definitive confirmation.
+- Confirmed that the international date-picker defect was a separate issue that shifted dates in the opposite direction.
+- No additional code changes were required following this investigation.
+
+### Preserved - LIVE Client iCal Exception
+
+- Texoma Tiki LIVE retains its existing, verified legacy iCal scheduler and authentication implementation.
+- The existing `public.run_ical_import()` function and its scheduled cron job remain unchanged.
+- The automated email scheduler operates independently of the existing iCal scheduler.
+- Verified successful scheduled iCal executions and HTTP 200 responses following the email scheduler repairs.
+- Confirmed existing Airbnb and Vrbo synchronization remained operational.
+- No changes were made to iCal import/export logic, calendar source URLs, authentication requirements, or synchronization behavior.
+
+> **LEGACY ICAL SCHEDULER EXCEPTION - DO NOT OVERWRITE**
+>
+> This production client retains its existing verified-working iCal scheduler and authentication implementation. Do not automatically replace, refactor, or synchronize this implementation with the MASTER Template.
+
+### Verification
+
+**Automated Emails**
+
+- Verified successful automatic scheduler executions at 15-minute intervals.
+- Verified HTTP 200 responses from the automated email function.
+- Verified successful processing of:
+  - Pre-Arrival Instructions
+  - Check-In Day Reminder
+  - Check-Out Reminder
+- Confirmed each applicable automation was recorded as sent exactly once.
+- Confirmed no duplicate sends or processing failures during subsequent monitored scheduler executions.
+- Passed 26 timezone-related test assertions per tested runtime environment.
+- Passed 45 late-booking catch-up test assertions per tested runtime environment.
+
+**Reservation Dates**
+
+- Passed 504 isolated date-picker test assertions across six timezones:
+  - America/Los_Angeles
+  - America/Chicago
+  - America/New_York
+  - Europe/Paris
+  - Asia/Manila
+  - Australia/Sydney
+- Verified calendar date preservation across year boundaries and tested daylight saving transition dates.
+- Reproduced the original international date-picker defect using the previous implementation.
+- Confirmed the corrected implementation passed all tested scenarios.
+- Verified blocked-date matching across all six tested timezones.
+- Verified reservation storage, cleaning-task date handling, automated email date handling, and iCal date handling through code inspection.
+- Project owner confirmed that the published Admin Bookings page displayed the corrected reservation dates and three-night stay.
+
+### Preserved
+
+- Existing Texoma Tiki LIVE branding and interface design.
+- Existing booking and payment workflows.
+- Existing Stripe integration and refund functionality.
+- Existing pricing, fees, taxes, and minimum-stay rules.
+- Existing email templates and administrator-configured automations.
+- Existing booking eligibility and duplicate-send prevention.
+- Existing calendar synchronization architecture.
+- Existing reservation and payment history.
+- No database schema changes or unrelated functional modifications.
+
+### Files and Database Components Updated
+
+**Application source:**
+
+- `src/components/DateRangePicker.tsx`
+- `src/pages/admin/BookingsManager.tsx`
+- BookingDetail component
+- BookingSuccess component
+- BookingRequestSuccess component
+
+**Edge Functions:**
+
+- `supabase/functions/send-automated-emails/index.ts`
+
+**Database and scheduler:**
+
+- Added `public.run_automated_emails()`.
+- Reconfigured the automated email pg_cron job.
+- Applied a guarded transaction to correct the affected reservation, blocked dates, and cleaning task.
+
+**Verification scripts:**
+
+- `scripts/timezone-logic-test.mjs`
+- `scripts/picker-format-test.mjs`
+
+### Validation Notes
+
+- Production build passed.
+- No new typecheck errors were reported.
+- Existing unrelated TypeScript errors remain outside the scope of this repair.
+- International date-picker behavior was verified through isolated testing; an actual international browser booking was not performed.
+- Successful email sending was verified through scheduler responses and notification records; independent inbox delivery was not verified for every email.
+- iCal export date handling was verified through stored data and code inspection; the exported feed was not independently retrieved during this repair.
+- No additional test reservations, payment transactions, or test emails were created during the final read-only investigations.
+
+### Implementation Checkpoints
+
+| Bolt Version | Description |
+| --- | --- |
+| 111 | Automated email scheduler authentication repair |
+| 115 | Automated email timezone and late-booking catch-up repairs |
+| 116 | Reservation date display and production data correction |
+| 117 | International date-picker timezone correction |
+
+### Final Status
+
+| Item | Status |
+| --- | --- |
+| Automated email scheduler | RESOLVED - Verified |
+| Property-local email scheduling | RESOLVED - Tested |
+| Late-booking email catch-up | IMPLEMENTED - Verified |
+| Duplicate email prevention | PASSED - Monitored executions |
+| Reservation date display | RESOLVED - Owner verified |
+| Affected reservation | CORRECTED |
+| Associated blocked dates | CORRECTED |
+| Associated cleaning task | CORRECTED |
+| International date-picker defect | RESOLVED - 504 assertions passed |
+| Original forward-date discrepancy | INVESTIGATED - No remaining defect identified |
+| Existing iCal synchronization | OPERATIONAL - Preserved |
+| Production build | PASSED |
+| Existing TypeScript issues | REMAIN - Out of scope |
+
+**Conclusion:** All confirmed automated email and reservation date defects have been repaired within the approved scope. No additional LIVE code changes are recommended based on the available evidence.
+
+**Final Bolt implementation checkpoint:** Version 117.
+
+---
+
 # CHANGELOG - Texoma Tiki LIVE - Content Hide/Show Repair
 
 **Date:** October 18, 2026  
